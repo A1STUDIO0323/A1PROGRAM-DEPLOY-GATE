@@ -1,0 +1,77 @@
+name: isolated-mac-release
+run-name: ${{ inputs.plan_id }} / ${{ inputs.confirm }}
+on:
+  workflow_dispatch:
+    inputs:
+      plan_id:
+        description: Reviewed Mac signing plan ID
+        required: true
+      confirm:
+        description: Exact reviewed action from plan.json
+        required: true
+        type: choice
+        options: [MAC_DEVELOPER_ID]
+      plan_sha256:
+        description: SHA256 of the reviewed canonical plan.json
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: isolated-mac-release
+  cancel-in-progress: false
+jobs:
+  validate:
+    if: github.repository == 'A1STUDIO0323/A1PROGRAM-DEPLOY-GATE' && github.ref == 'refs/heads/main' && github.actor == 'A1STUDIO0323'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: node --test gate.test.mjs mac-gate.test.mjs
+      - run: node mac-gate.mjs check
+        env:
+          PLAN_ID: ${{ inputs.plan_id }}
+          GH_TOKEN: ${{ github.token }}
+          CONFIRM: ${{ inputs.confirm }}
+          PLAN_SHA256: ${{ inputs.plan_sha256 }}
+  deploy:
+    needs: validate
+    environment: mobile-store-release
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Sign and notarize only the approved immutable payload
+        run: node mac-gate.mjs deploy
+        env:
+          PLAN_ID: ${{ inputs.plan_id }}
+          GH_TOKEN: ${{ github.token }}
+          CONFIRM: ${{ inputs.confirm }}
+          PLAN_SHA256: ${{ inputs.plan_sha256 }}
+          MAC_PAYLOAD_KEY_BASE64: ${{ secrets.MAC_PAYLOAD_KEY_BASE64 }}
+          ACTIVE_PLAN_SHA256: ${{ vars.MAC_PAYLOAD_PLAN_SHA256 }}
+          MAC_DEVELOPER_ID_P12_BASE64: ${{ secrets.MAC_DEVELOPER_ID_P12_BASE64 }}
+          MAC_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.MAC_DEVELOPER_ID_P12_PASSWORD }}
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - name: Preserve encrypted receipt and signed files only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: encrypted-mac-result-${{ github.run_id }}
+          path: ${{ runner.temp }}/mac-result/
+          if-no-files-found: ignore
+          retention-days: 7
+          compression-level: 0
